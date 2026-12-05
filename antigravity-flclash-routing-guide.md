@@ -132,7 +132,7 @@ NO_PROXY=localhost,127.0.0.1,::1
   - 规则列表中不存在旧全局规则 `DOMAIN-KEYWORD,googleapis,Ghelper` 和脏规则 `DOMAIN-SUFFIX,.com,...`
 - **双端融合版（方案 A1）额外核验项**：
   - 策略组共 **13 组**（`一键代理`、`Google`、`AI专线`、`直连服务`、`国内直连` + 8 地区组），`韩国` 组包含 `🇰🇷韩國`；
-  - 规则共 **53 条**（全内联，`rule-providers` 为空），`sniffer.enable: true`，含 `GEOIP,telegram,一键代理,no-resolve`。
+  - 规则共 **59 条**（全内联，`rule-providers` 为空），前置 `AND,((NETWORK,UDP),(DST-PORT,443)),REJECT` 消除 HTTP 节点 QUIC `0B 超时`，`dns.respect-rules: true`，`sniffer.enable: true`（仅 HTTP/TLS），`ntp.server: ntp.aliyun.com`。
 - **实时请求验证**：在 FlClash **「请求 / 连接」** 面板中确认：
   - `daily-cloudcode-pa.googleapis.com` / `gemini.google.com` / `youtube.com` 统一命中 **`Google`** 策略组并走 **`美国ISP`**（或其它非香港节点）；
   - `api.openai.com` / `chatgpt.com` / `api.anthropic.com` / `claude.ai` 统一命中 **`AI专线`** 策略组并走 **`美国ISP`**；
@@ -145,6 +145,9 @@ NO_PROXY=localhost,127.0.0.1,::1
   1. 在 FlClash 代理页把 `Antigravity` 组手动固定为干净的美/日/新/台节点（优先选 **`美国ISP`**，避开香港与被风控的机房 IP）。
   2. 确认浏览器 OAuth 登录时的 `accounts.google.com` 与客户端 `*.googleapis.com` 均命中 `Antigravity` 组。
   3. 检查 Google 账号关联地区（https://policies.google.com/terms）是否在支持地区范围内。
+- **请求面板出现大量 Chrome `0B` 红色「超时」（如 `lh3.google.com` / `fonts.gstatic.com`）**：
+  - 原因：订阅中大量节点为纯 `http` / 未开 UDP 的 `socks5`，而 Chrome 默认发起 UDP 443（QUIC / HTTP3）请求撞上不支持 UDP 的节点必然超时。
+  - 已在脚本顶部通过 `AND,((NETWORK,UDP),(DST-PORT,443)),REJECT` 根治（让浏览器 0ms 降级走 TCP 443），并在 `Google` / `AI专线` 单节点列表中将支持 UDP 的 `hysteria2`/`tuic`/`vless` 节点自动排在普通 `http` 节点之前。
 - **Android 手机切换脚本后无法联网排查**：
   1. 确认 FlClash 设置中「覆写 DNS」关闭（避免覆盖脚本里的 `1053` 端口配置）。
   2. 若个别国产 ROM 在 Wi-Fi 下提示“无互联网”，确认 `fake-ip-filter` 未被覆盖，并可尝试重开一次 VPN 开关刷新路由表。

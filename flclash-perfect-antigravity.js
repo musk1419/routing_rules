@@ -19,7 +19,7 @@ function main(config) {
   config["ipv6"] = false;
   config["find-process-mode"] = "always";
   config["keep-alive-interval"] = 30;
-  config["keep-alive-idle"] = 30;
+  config["keep-alive-idle"] = 60;
   config["disable-keep-alive"] = false;
 
   config["profile"] = {
@@ -37,6 +37,7 @@ function main(config) {
     ipv6: false,
     "use-hosts": true,
     "use-system-hosts": true,
+    "respect-rules": true,
     "enhanced-mode": "fake-ip",
     "fake-ip-range": "198.18.0.1/16",
     "fake-ip-filter": [
@@ -47,11 +48,17 @@ function main(config) {
       "+.home.arpa",
       "localhost",
       // NTP 时间同步
+      "ntp.aliyun.com",
+      "+.ntp.org.cn",
       "time.*.com",
       "time.*.gov",
       "time.*.edu.cn",
       "time.*.apple.com",
       "pool.ntp.org",
+      // WebRTC / 音视频通话 STUN 穿透
+      "+.stun.*.*",
+      "+.stun.*.*.*",
+      "+.stun.*.*.*.*",
       // Windows / Apple / Android / 国产 ROM 联网检测（防手机 Wi-Fi 感叹号）
       "+.push.apple.com",
       "mesu.apple.com",
@@ -138,15 +145,20 @@ function main(config) {
     sniff: {
       HTTP: { ports: [80, "8080-8880"] },
       TLS: { ports: [443, 8443] },
-      QUIC: { ports: [443, 8443] },
     },
-    "skip-domain": ["+.push.apple.com", "+.mijia.cloud"],
+    "skip-domain": [
+      "+.push.apple.com",
+      "+.mijia.cloud",
+      "dlg.io.mi.com",
+      "+.oray.com",
+      "+.orayimg.com",
+    ],
   };
 
   config["ntp"] = {
     enable: true,
     "write-to-system": false,
-    server: "time.apple.com",
+    server: "ntp.aliyun.com",
     port: 123,
     interval: 30,
   };
@@ -258,7 +270,7 @@ function main(config) {
       type: "url-test",
       proxies: nodes,
       url: "https://www.gstatic.com/generate_204",
-      interval: 300,
+      interval: 600,
       timeout: 5000,
       tolerance: 50,
       lazy: true,
@@ -273,7 +285,27 @@ function main(config) {
   const availableRegions = regionGroups.map((g) => g.name);
   const ispNodes = allProxyNames.filter((n) => /ISP/i.test(n));
   const nonHkRegions = availableRegions.filter((r) => r !== "香港");
-  const nonHkNodes = allProxyNames.filter((n) => detectRegion(n) !== "香港");
+
+  // 识别原生支持 UDP 的现代协议节点（hysteria2 / vless / tuic 或显式 udp: true），便于在单节点列表中靠前选择
+  const isUdpCapable = (p) => {
+    if (!p) return false;
+    const t = String(p.type || "").toLowerCase();
+    return (
+      p.udp === true ||
+      t === "hysteria2" ||
+      t === "hysteria" ||
+      t === "tuic" ||
+      t === "vless" ||
+      t === "wireguard"
+    );
+  };
+  const nonHkUdpNodes = originalProxies
+    .filter((p) => p && p.name && detectRegion(String(p.name)) !== "香港" && isUdpCapable(p))
+    .map((p) => String(p.name));
+  const nonHkOtherNodes = allProxyNames.filter(
+    (n) => detectRegion(n) !== "香港" && !nonHkUdpNodes.includes(n)
+  );
+  const nonHkNodes = [...nonHkUdpNodes, ...nonHkOtherNodes];
 
   const validTargets = new Set([
     ...availableRegions,
@@ -336,15 +368,22 @@ function main(config) {
   // 6. 全内联分流规则（Google 系在 AI专线 之前，确保 Google/Antigravity/Gemini 统一出口）
   // ================================================================
   config["rules"] = [
-    // 1) 本地回环与局域网强制直连（防止前端、language_server 与本地 MCP 死循环）
+    // 1) 本地回环、局域网与国内 NTP 强制直连（防止前端、language_server 与本地 MCP 死循环）
     "DOMAIN,localhost,DIRECT",
+    "DOMAIN,ntp.aliyun.com,DIRECT",
     "DOMAIN-SUFFIX,lan,DIRECT",
     "DOMAIN-SUFFIX,local,DIRECT",
     "DOMAIN-SUFFIX,localhost,DIRECT",
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+    "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
+    "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
     "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
     "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+
+    // 1.5) 立即拒绝 UDP 443（QUIC / HTTP3），让浏览器 0ms 无缝降级走 TCP 443（HTTP/2）
+    // 彻底解决 HTTP 代理节点不支持 UDP 导致的 0B 超时刷屏与首屏等待
+    "AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
 
     // 2) Google 全家桶统一线路（Antigravity + Gemini + Google + YouTube，绝不跨区分裂）
     "PROCESS-NAME,Antigravity.exe,Google",
@@ -359,6 +398,8 @@ function main(config) {
     "DOMAIN-SUFFIX,generativelanguage.googleapis.com,Google",
     "DOMAIN-SUFFIX,googleapis.com,Google",
     "DOMAIN-SUFFIX,accounts.google.com,Google",
+    "DOMAIN-SUFFIX,gstatic.com,Google",
+    "DOMAIN-SUFFIX,googleusercontent.com,Google",
     "DOMAIN-SUFFIX,gvt1.com,Google",
     "DOMAIN-SUFFIX,open-vsx.org,Google",
     "DOMAIN-SUFFIX,run.app,Google",
